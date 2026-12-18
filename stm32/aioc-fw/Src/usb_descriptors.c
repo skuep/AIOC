@@ -57,7 +57,7 @@ tusb_desc_device_t desc_device = {
     .bMaxPacketSize0    = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor           = USB_VID,
     .idProduct          = USB_PID,
-    .bcdDevice          = 0x0100,
+    .bcdDevice          = 0x0101, /* Experimental USB descriptor revision; not firmware semver */
     .iManufacturer      = STR_IDX_MANUFACTURER,
     .iProduct           = STR_IDX_PRODUCT,
     .iSerialNumber      = STR_IDX_SERIAL,
@@ -204,6 +204,9 @@ uint8_t const desc_fs_configuration[] = {
     /* no quirk is required for MacOS, Linux doesn't care */
     CONFIG_DESC(/* quirk */0)
 };
+
+_Static_assert(sizeof(desc_fs_configuration) == CONFIG_TOTAL_LEN, "USB configuration length mismatch");
+_Static_assert(sizeof(desc_fs_configuration_quirk) == CONFIG_TOTAL_LEN, "USB quirk configuration length mismatch");
 
 // Invoked when received GET CONFIGURATION DESCRIPTOR
 // Application return pointer to descriptor

@@ -5,8 +5,8 @@
 #define FOXHUNT_SAMPLERATE      48000
 #define FOXHUNT_CARRIERLUT_SIZE (sizeof(carrierLUT)/sizeof(*carrierLUT))
 
-static uint8_t isIdentifying = 0;
-static uint8_t secondsPassed = 0;
+static volatile uint8_t isIdentifying = 0;
+static uint32_t secondsPassed = 0;
 static uint8_t isKeying = 0;
 static uint16_t remainingCycles;
 static uint8_t timingsLength;
@@ -101,14 +101,14 @@ void FoxHunt_Tick(void) {
 
 	if ((SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, INTERVAL) != 0) &&
 		(secondsPassed >= SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, INTERVAL)) &&
-		(isIdentifying == 0)) {
+		(isIdentifying == 0) && timingsLength && SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, WPM)) {
 
 		secondsPassed = 0;
-		IO_PTTAssert(IO_PTT_MASK_PTT1);
+		IO_SetFox(true);
 
 		isIdentifying = 1;
 		timingsIndex = 0;
-		remainingCycles = timingsLUT[timingsIndex] * ((uint32_t) (MORSE_UNIT_LENGTH * FOXHUNT_SAMPLERATE) / SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, WPM));
+		remainingCycles = timingsLUT[timingsIndex] * ((uint32_t) (MORSE_UNIT_LENGTH * FOXHUNT_SAMPLERATE) / (SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, WPM) ? SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, WPM) : 1));
 		isKeying = 0;
 	}
 }
@@ -139,10 +139,10 @@ void TIM15_IRQHandler(void)
                 if (timingsIndex == timingsLength) {
                     /* All done IDing */
                     isIdentifying = 0;
-                    IO_PTTDeassert(IO_PTT_MASK_PTT1);
+                    IO_SetFox(false);
                 } else {
                     /* Move on to the next timing */
-                    remainingCycles = timingsLUT[timingsIndex] * ((uint32_t) (MORSE_UNIT_LENGTH * FOXHUNT_SAMPLERATE) / SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, WPM));
+                    remainingCycles = timingsLUT[timingsIndex] * ((uint32_t) (MORSE_UNIT_LENGTH * FOXHUNT_SAMPLERATE) / (SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, WPM) ? SETTINGS_GET(SETTINGS_REG_FOXHUNT_CTRL, WPM) : 1));
                     /* if we were silent start making noise, if we were making noise be silent */
                     isKeying = isKeying == 0 ? 1 : 0;
                 }
