@@ -1,219 +1,89 @@
-#include <io.h>
+#include "io.h"
 #include "usb_serial.h"
 #include "stm32f3xx_hal.h"
 #include "aioc.h"
 #include "tusb.h"
 #include "led.h"
 #include "settings.h"
-#include "usb_descriptors.h"
 
-void USB_SERIAL_UART_IRQ(void)
-{
-    uint32_t ISR = USB_SERIAL_UART->ISR;
-
-    if (ISR & USART_ISR_TC) {
-        /* Transmission complete and no new data queued to send.
-         * Clear interrupt flag and further processing inside TXE Bit Handler.
-         * This is safe, because TXE bit will always be set, when TC bit is also set. */
-        USB_SERIAL_UART->ICR = USART_ICR_TCCF;
+#define RING_SIZE 512U
+#define RING_MASK (RING_SIZE-1U)
+static uint8_t txbuf[RING_SIZE], rxbuf[RING_SIZE];
+static volatile uint16_t txhead, txtail, rxhead, rxtail;
+static volatile bool flushPending;
+static bool serialEnabled;
+static void start_uart(void) {
+    uint32_t irq=__get_PRIMASK(); __disable_irq();
+    if (txhead != txtail) {
+        IO_SetUART(true);
+        USB_SERIAL_UART->ICR=USART_ICR_TCCF;
+        USB_SERIAL_UART->CR1 |= USART_CR1_TE | USART_CR1_TXEIE | USART_CR1_TCIE;
     }
-
-    if (ISR & USART_ISR_TXE) {
-        /* TX register is empty, load up another character if there is one left in the buffer.
-         * Otherwise atomically shutdown the transmission. */
-        __disable_irq();
-        uint32_t available = tud_cdc_n_available(0);
-        if (available == 0) {
-            /* No char left in fifo. Disable the TX-empty interrupt and wait for transmission to complete */
-            USB_SERIAL_UART->CR1 &= (uint32_t) ~USART_CR1_TXEIE;
-
-            if (ISR & USART_ISR_TC) {
-                /* If TC is also set, all transmissions have completed, thus disable the transmitter. */
-                USB_SERIAL_UART->CR1 &= (uint32_t) ~(USART_CR1_TE | USART_CR1_TCIE);
-            }
-        }
-        __enable_irq();
-
-        if (available > 0) {
-             /* Write char from fifo */
-            int32_t c = tud_cdc_n_read_char(0);
-            TU_ASSERT(c != -1, /**/);
-            USB_SERIAL_UART->TDR = (uint8_t) c;
+    __set_PRIMASK(irq);
+}
+void USB_SERIAL_UART_IRQ(void) {
+    uint32_t isr=USB_SERIAL_UART->ISR;
+    uint32_t cr1=USB_SERIAL_UART->CR1;
+    if ((isr & USART_ISR_TXE) && (cr1 & USART_CR1_TXEIE)) {
+        if (txtail != txhead) {
+            USB_SERIAL_UART->TDR=txbuf[txtail & RING_MASK];
+            txtail++;
             LED_MODE(1, LED_MODE_FASTPULSE);
-        }
-    }
-
-    if (ISR & USART_ISR_RXNE) {
-        /* RX register is not empty, get character and put into USB send buffer */
-        if (tud_cdc_n_write_available(0) > 0) {
-            uint8_t c = USB_SERIAL_UART->RDR;
-            uint8_t pttStatus = IO_PTTStatus();
-            uint8_t pttRxIgnoreMask = (settingsRegMap[SETTINGS_REG_SERIAL_CTRL] & SETTINGS_REG_SERIAL_CTRL_RXIGNPTT_MASK) >> SETTINGS_REG_SERIAL_CTRL_RXIGNPTT_OFFS;
-
-            if (!(pttStatus & pttRxIgnoreMask) ) {
-                /* Only store character when none of the enabled PTTs are asserted (shares the same pin) */
-                tud_cdc_n_write(0, &c, 1);
-                LED_MODE(0, LED_MODE_FASTPULSE);
-            }
         } else {
-            /* No space in fifo currently. Pause this interrupt and re-enable later */
-            __disable_irq();
-            USB_SERIAL_UART->CR1 &= (uint32_t) ~USART_CR1_RXNEIE;
-            __enable_irq();
+            USB_SERIAL_UART->CR1 &= ~USART_CR1_TXEIE;
         }
     }
-
-    if (ISR & USART_ISR_RTOF) {
-        USB_SERIAL_UART->ICR = USART_ICR_RTOCF;
-        /* Receiver timeout. Flush data via USB. */
-        tud_cdc_n_write_flush(0);
+    if ((isr & USART_ISR_TC) && (USB_SERIAL_UART->CR1 & USART_CR1_TCIE) &&
+        txtail == txhead && !(USB_SERIAL_UART->CR1 & USART_CR1_TXEIE)) {
+        USB_SERIAL_UART->ICR=USART_ICR_TCCF;
+        USB_SERIAL_UART->CR1 &= ~(USART_CR1_TE|USART_CR1_TCIE);
+        IO_SetUART(false);
     }
-
-    if (ISR & USART_ISR_ORE) {
-        /* Overflow error */
-        USB_SERIAL_UART->ICR = USART_ICR_ORECF;
-        TU_ASSERT(0, /**/);
+    if (isr & USART_ISR_RXNE) {
+        uint8_t c=USB_SERIAL_UART->RDR;
+        uint8_t ignore=(settingsRegMap[SETTINGS_REG_SERIAL_CTRL] >> 16)&3;
+        if (!(IO_PTTStatus() & ignore)) {
+            if ((uint16_t)(rxhead-rxtail) < RING_SIZE) {
+                rxbuf[rxhead & RING_MASK]=c;
+                __DMB(); rxhead++;
+                LED_MODE(0, LED_MODE_FASTPULSE);
+            } else settingsRegMap[EXP2_REG_UART_DROP]++;
+        }
     }
-
-    if (ISR & USART_ISR_FE) {
-        USB_SERIAL_UART->ICR = USART_ISR_FE;
-    }
-
-    if (ISR & USART_ISR_NE) {
-        USB_SERIAL_UART->ICR = USART_ISR_NE;
+    if (isr & USART_ISR_RTOF) { USB_SERIAL_UART->ICR=USART_ICR_RTOCF; flushPending=true; }
+    if (isr & USART_ISR_ORE) { USB_SERIAL_UART->ICR=USART_ICR_ORECF; settingsRegMap[EXP2_REG_UART_DROP]++; }
+    if (isr & (USART_ISR_FE|USART_ISR_NE|USART_ISR_PE)) {
+        uint32_t clear=0;
+        if (isr & USART_ISR_FE) clear|=USART_ICR_FECF;
+        if (isr & USART_ISR_NE) clear|=USART_ICR_NCF;
+        if (isr & USART_ISR_PE) clear|=USART_ICR_PECF;
+        USB_SERIAL_UART->ICR=clear; settingsRegMap[EXP2_REG_UART_DROP]++;
     }
 }
-
-// Invoked when CDC interface received data from host
-void tud_cdc_rx_cb(uint8_t itf)
-{
-    TU_ASSERT(itf == 0, /**/);
-
-    uint8_t pttStatus = IO_PTTStatus();
-    uint8_t pttTxForceMask = (settingsRegMap[SETTINGS_REG_SERIAL_CTRL] & SETTINGS_REG_SERIAL_CTRL_TXFRCPTT_MASK) >> SETTINGS_REG_SERIAL_CTRL_TXFRCPTT_OFFS;
-
-    if (pttStatus & pttTxForceMask) {
-        /* Make sure the selected PTTs are disabled, since they might share a signal with the UART lines */
-        IO_PTTControl(pttStatus & ~pttTxForceMask);
-    }
-
-    /* This enables the transmitter and the TX-empty interrupt, which handles writing UART data */
-    __disable_irq();
-    USB_SERIAL_UART->CR1 |= USART_CR1_TE | USART_CR1_TXEIE | USART_CR1_TCIE;
-    __enable_irq();
-
-}
-
-// Invoked when space becomes available in TX buffer
-void tud_cdc_tx_complete_cb(uint8_t itf)
-{
-    TU_ASSERT(itf == 0, /**/);
-
-    /* Re-enable UART RX-nonempty interrupt to handle reading UART data */
-    __disable_irq();
-    USB_SERIAL_UART->CR1 |= USART_CR1_RXNEIE;
-    __enable_irq();
-}
-
-// Invoked when line coding is change via SET_LINE_CODING
-void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const* p_line_coding)
-{
-    TU_ASSERT(itf == 0, /**/);
-
-    /* Disable IRQs and UART */
-    __disable_irq();
-    USB_SERIAL_UART->CR1 &= (uint32_t) ~USART_CR1_UE;
-
-    /* Calculate new baudrate */
-    USB_SERIAL_UART->BRR = (HAL_RCCEx_GetPeriphCLKFreq(USB_SERIAL_UART_PERIPHCLK) + p_line_coding->bit_rate/2) / p_line_coding->bit_rate;
-
-    if (p_line_coding->data_bits == 8) {
-    } else {
-        /* Support only 8 bit character size */
-        TU_ASSERT(0, /**/);
-    }
-
-    if (p_line_coding->parity == 0) {
-        /* No parity */
-        USB_SERIAL_UART->CR1 = (USB_SERIAL_UART->CR1 & (uint32_t) ~(USART_CR1_PCE | USART_CR1_PS | USART_CR1_M | USART_CR1_M0))
-                | UART_PARITY_NONE;
-    } else if (p_line_coding->parity == 1) {
-        /* Odd parity */
-        USB_SERIAL_UART->CR1 = (USB_SERIAL_UART->CR1 & (uint32_t) ~(USART_CR1_PCE | USART_CR1_PS | USART_CR1_M | USART_CR1_M0))
-                | UART_PARITY_ODD | UART_WORDLENGTH_9B;
-    } else if (p_line_coding->parity == 2) {
-        /* Even parity */
-        USB_SERIAL_UART->CR1 = (USB_SERIAL_UART->CR1 & (uint32_t) ~(USART_CR1_PCE | USART_CR1_PS | USART_CR1_M | USART_CR1_M0))
-                | UART_PARITY_EVEN | UART_WORDLENGTH_9B;
-    } else {
-        /* Other parity modes are not supported */
-        TU_ASSERT(0, /**/);
-    }
-
-    if (p_line_coding->stop_bits == 0) {
-        /* 1 stop bit */
-        USB_SERIAL_UART->CR2 = (USB_SERIAL_UART->CR2 & (uint32_t) ~USART_CR2_STOP) | UART_STOPBITS_1;
-    } else if (p_line_coding->stop_bits == 1) {
-        /* 1.5 stop bit */
-        USB_SERIAL_UART->CR2 = (USB_SERIAL_UART->CR2 & (uint32_t) ~USART_CR2_STOP) | UART_STOPBITS_1_5;
-    } else if (p_line_coding->stop_bits == 2) {
-        /* 2 stop bit */
-        USB_SERIAL_UART->CR2 = (USB_SERIAL_UART->CR2 & (uint32_t) ~USART_CR2_STOP) | UART_STOPBITS_2;
-    } else {
-        /* Other stop bits unsupported */
-        TU_ASSERT(0, /**/);
-    }
-
-    /* Re-enable UART */
+void tud_cdc_rx_cb(uint8_t itf) { (void)itf; }
+void tud_cdc_tx_complete_cb(uint8_t itf) { (void)itf; }
+void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const* lc) {
+    if (itf || lc->bit_rate < 300 || lc->bit_rate > 4500000 ||
+        lc->data_bits != 8 || lc->parity > 2 || lc->stop_bits > 2) return;
+    uint32_t irq=__get_PRIMASK(); __disable_irq();
+    /* Abort old UART transaction before changing baud / format. */
+    USB_SERIAL_UART->CR1 &= ~(USART_CR1_UE|USART_CR1_TE|USART_CR1_TXEIE|USART_CR1_TCIE);
+    txhead=txtail=rxhead=rxtail=0; IO_SetUART(false);
+    USB_SERIAL_UART->BRR=(HAL_RCCEx_GetPeriphCLKFreq(USB_SERIAL_UART_PERIPHCLK)+lc->bit_rate/2)/lc->bit_rate;
+    USB_SERIAL_UART->CR1 &= ~(USART_CR1_PCE|USART_CR1_PS|USART_CR1_M|USART_CR1_M0);
+    if (lc->parity) USB_SERIAL_UART->CR1 |= (lc->parity==1 ? UART_PARITY_ODD : UART_PARITY_EVEN) | UART_WORDLENGTH_9B;
+    USB_SERIAL_UART->CR2 = (USB_SERIAL_UART->CR2 & ~USART_CR2_STOP) |
+        (lc->stop_bits==1 ? UART_STOPBITS_1_5 : lc->stop_bits==2 ? UART_STOPBITS_2 : UART_STOPBITS_1);
     USB_SERIAL_UART->CR1 |= USART_CR1_UE;
-    __enable_irq();
+    __set_PRIMASK(irq);
 }
-
-// Invoked when cdc when line state changed e.g connected/disconnected
-void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
-{
-    TU_ASSERT(itf == 0, /**/);
-
-    uint8_t pttMask = IO_PTT_MASK_NONE;
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALDTR_MASK) {
-        pttMask |= dtr ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALRTS_MASK) {
-        pttMask |= rts ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALDTRNRTS_MASK) {
-        pttMask |= (dtr && !rts) ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALNDTRRTS_MASK) {
-        pttMask |= (!dtr && rts) ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALDTR_MASK) {
-        pttMask |= dtr ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALRTS_MASK) {
-        pttMask |= rts ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALDTRNRTS_MASK) {
-        pttMask |= (dtr && !rts) ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALNDTRRTS_MASK) {
-        pttMask |= (!dtr && rts) ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (! (USB_SERIAL_UART->CR1 & USART_CR1_TE) ) {
-        /* Enable PTT only when UART transmitter is not currently transmitting */
-        IO_PTTControl(pttMask);
+void tud_cdc_line_state_setup_cb(uint8_t itf, uint16_t value) {
+    if (!itf) {
+        settingsRegMap[EXP2_REG_CDC_SETUP_RAW]=value&3U;
+        settingsRegMap[EXP2_REG_CDC_SETUP_EVENTS]++;
     }
 }
-
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) { if (!itf) { settingsRegMap[EXP2_REG_CDC_RAW]=(dtr?1U:0U)|(rts?2U:0U); settingsRegMap[EXP2_REG_CDC_EVENTS]++; IO_SetSerial(dtr,rts); } }
 void USB_SerialInit(void)
 {
     /* Set up GPIO */
@@ -249,38 +119,53 @@ void USB_SerialInit(void)
     /* Enable interrupt */
     NVIC_SetPriority(USART1_IRQn, AIOC_IRQ_PRIO_SERIAL);
     NVIC_EnableIRQ(USART1_IRQn);
+    USB_SerialSetEnabled(false);
 }
 
-void USB_SerialTask(void)
-{
 
+void USB_SerialSetEnabled(bool enabled) {
+    uint32_t irq=__get_PRIMASK(); __disable_irq();
+    serialEnabled=enabled;
+    if (!enabled) {
+        USB_SERIAL_UART->CR1 &= ~(USART_CR1_TE|USART_CR1_TXEIE|USART_CR1_TCIE|USART_CR1_RXNEIE);
+        txhead=txtail=rxhead=rxtail=0;
+        flushPending=false;
+        IO_SetUART(false);
+        settingsRegMap[EXP2_REG_CDC_RAW]=0;
+        IO_SetSerial(false,false);
+    } else {
+        /* discard an old byte from a disconnected host session */
+        if (USB_SERIAL_UART->ISR & USART_ISR_RXNE) (void)USB_SERIAL_UART->RDR;
+        USB_SERIAL_UART->ICR=USART_ICR_ORECF|USART_ICR_RTOCF;
+        USB_SERIAL_UART->CR1 |= USART_CR1_RXNEIE;
+    }
+    __set_PRIMASK(irq);
 }
-
-#include "device/usbd_pvt.h"
-
-bool USB_SerialSendLineState(uint8_t lineState)
-{
-#if 0
-    /* TODO: This causes issues with the stack if its being called before CDC was initialized? Crashes on terminal connect */
-    uint8_t const rhport = 0;
-    static uint8_t notification[10] = {
-        /* bmRequestType */ 0xA1,
-        /* bNotification */ 0x20,
-        /* wValue */ 0x00, 0x00,
-        /* wIndex */ ITF_NUM_CDC_0, 0x00,
-        /* wLength */ 0x02, 0x00,
-        /* Data */ 0x00, 0x00
-    };
-
-    notification[8] = lineState;
-    notification[9] = 0x00;
-
-    // claim endpoint
-    TU_VERIFY( usbd_edpt_claim(rhport, EPNUM_CDC_0_NOTIF) );
-
-    return usbd_edpt_xfer(rhport, EPNUM_CDC_0_NOTIF, notification, sizeof(notification));
-#else
-    return true;
-#endif
+void USB_SerialTask(void) {
+    if (!serialEnabled || !tud_ready()) return;
+    /* Fetch bounded chunks from USB in task context. Publish head only after copy. */
+    uint16_t h=txhead;
+    uint32_t free=RING_SIZE-(uint16_t)(h-txtail);
+    uint32_t span=RING_SIZE-(h&RING_MASK);
+    uint32_t n=free < span ? free:span;
+    if (n && tud_cdc_n_available(0)) {
+        uint32_t got=tud_cdc_n_read(0, txbuf+(h&RING_MASK), n);
+        __DMB(); txhead=h+got;
+        if (got) start_uart();
+    }
+    uint16_t t=rxtail;
+    uint16_t avail=(uint16_t)(rxhead-t);
+    span=RING_SIZE-(t&RING_MASK);
+    n=avail < span ? avail:span;
+    uint32_t usbfree=tud_cdc_n_write_available(0);
+    if (n>usbfree) n=usbfree;
+    if (n) {
+        uint32_t sent=tud_cdc_n_write(0,rxbuf+(t&RING_MASK),n);
+        __DMB(); rxtail=t+sent;
+    }
+    if (flushPending || (rxtail==rxhead && avail)) {
+        flushPending=false; tud_cdc_n_write_flush(0);
+    }
 }
-
+/* Existing CDC notifications were disabled in upstream 1.4.1. */
+bool USB_SerialSendLineState(uint8_t lineState) { (void)lineState; return true; }

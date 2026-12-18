@@ -2,6 +2,7 @@
 #define IO_H_
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "stm32f3xx_hal.h"
 #include "aioc.h"
 #include "led.h"
@@ -22,70 +23,16 @@
 #define IO_IN_PIN_2_EXTI_PR     EXTI_PR_PR7
 #define IO_IN_IRQN              EXTI9_5_IRQn
 
-static inline void IO_PTTAssert(uint8_t pttMask)
-{
-    __disable_irq();
-
-    if (pttMask & IO_PTT_MASK_PTT1) {
-        IO_OUT_GPIO->BSRR = IO_OUT_PIN_1;
-        LED_SET(1, 1);
-
-        /* Update debug register */
-        settingsRegMap[SETTINGS_REG_INFO_AUDIO0] |= SETTINGS_REG_INFO_AIOC0_PTT1STATE_MASK;
-    }
-
-    if (pttMask & IO_PTT_MASK_PTT2) {
-        IO_OUT_GPIO->BSRR = IO_OUT_PIN_2;
-        LED_SET(0, 1);
-
-        /* Update debug register */
-        settingsRegMap[SETTINGS_REG_INFO_AUDIO0] |= SETTINGS_REG_INFO_AIOC0_PTT2STATE_MASK;
-    }
-
-    __enable_irq();
-}
-
-static inline void IO_PTTDeassert(uint8_t pttMask)
-{
-    __disable_irq();
-
-    if (pttMask & IO_PTT_MASK_PTT1) {
-        IO_OUT_GPIO->BRR = IO_OUT_PIN_1;
-        LED_SET(1, 0);
-
-        /* Update debug register */
-        settingsRegMap[SETTINGS_REG_INFO_AUDIO0] &= ~SETTINGS_REG_INFO_AIOC0_PTT1STATE_MASK;
-    }
-
-    if (pttMask & IO_PTT_MASK_PTT2) {
-        IO_OUT_GPIO->BRR = IO_OUT_PIN_2;
-        LED_SET(0, 0);
-
-        /* Update debug register */
-        settingsRegMap[SETTINGS_REG_INFO_AUDIO0] &= ~SETTINGS_REG_INFO_AIOC0_PTT2STATE_MASK;
-    }
-
-    __enable_irq();
-}
-
-static inline void IO_PTTControl(uint8_t pttMask)
-{
-    /* TODO: Using this function, both PTTs can only be asserted/deasserted simultaneously.
-     * Switch to using fully event(edge) driven PTT assertion/deassertion using functions below */
-
-    if (pttMask & IO_PTT_MASK_PTT1) {
-        IO_PTTAssert(IO_PTT_MASK_PTT1);
-    } else {
-        IO_PTTDeassert(IO_PTT_MASK_PTT1);
-    }
-
-    if (pttMask & IO_PTT_MASK_PTT2) {
-        IO_PTTAssert(IO_PTT_MASK_PTT2);
-    } else {
-        IO_PTTDeassert(IO_PTT_MASK_PTT2);
-    }
-
-}
+void IO_SetHID(uint8_t gpio);
+void IO_SetSerial(bool dtr, bool rts);
+void IO_SetVPTT(bool active);
+void IO_SetFox(bool active);
+void IO_SetUART(bool active);
+void IO_SetUSBEnabled(bool enabled);
+void IO_Shutdown(void);
+void IO_Task(void);
+bool IO_VPTTBlocked(void);
+uint8_t IO_VPTTMask(void);
 
 static inline  uint8_t IO_PTTStatus(void)
 {
@@ -107,6 +54,7 @@ static inline  void IO_Init(void)
         .Speed = GPIO_SPEED_FREQ_LOW,
         .Alternate = 0
     };
+    IO_OUT_GPIO->BRR = IO_OUT_PIN_1 | IO_OUT_PIN_2;
     HAL_GPIO_Init(IO_OUT_GPIO, &outGPIO);
 
     __HAL_RCC_GPIOB_CLK_ENABLE();

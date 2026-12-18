@@ -105,7 +105,9 @@
 #define CFG_TUD_CDC_TX_BUFSIZE   512
 
 // CDC Endpoint transfer buffer size, more is faster
-#define CFG_TUD_CDC_EP_BUFSIZE   64
+#define CFG_TUD_CDC_EP_BUFSIZE   32 /* Alpha6: 7 allocated FSDEV BTABLE slots, 508B PMA */
+#define AIOC_FSDEV_ALLOC_SLOTS   7
+#define AIOC_FSDEV_ISO_DEACTIVATE 1 /* stop transfer, retain reserved PMA */
 
 // HID buffer size
 #define CFG_TUD_HID_EP_BUFSIZE   8
@@ -125,14 +127,14 @@
 #define CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ                              64
 #define CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE                       2
 #define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX                            1
-#define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX                            1
+#define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX                            2 /* USB OUT: stereo */
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX                            CFG_TUD_AUDIO_EP_SZ_OUT + CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX
-#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ                         1024 /* FIFO not being power of 2 seem to result in all kinds of BusFaults? */
+#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ                         2048 /* power-of-two byte ring; retained during close drain */
 #define CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX                             CFG_TUD_AUDIO_EP_SZ_IN + CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX
 #define CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ                          1024
 
 #define CFG_TUD_AUDIO_EP_SZ_IN                                        (48) * CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX      // 48 Samples (48 kHz) x 2 Bytes/Sample x 1 Channel
-#define CFG_TUD_AUDIO_EP_SZ_OUT                                       (48) * CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX      // 48 Samples (48 kHz) x 2 Bytes/Sample x 1 Channel
+#define CFG_TUD_AUDIO_EP_SZ_OUT                                       (48) * CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX      // 48 audio frames x 2 Bytes/Sample x 2 Channels
 
 /* Include this here for pulling length of custom descriptors into tinyusb stack */
 #include "usb_descriptors.h"

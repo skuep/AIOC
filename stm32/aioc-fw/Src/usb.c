@@ -5,6 +5,32 @@
 #include "usb_serial.h"
 #include "usb_audio.h"
 #include "usb_hid.h"
+#include "io.h"
+#include "settings.h"
+
+/* Called at FSDEV hardware events; allocation callbacks run at reset or in USB task.
+ * Serialize read/modify/write against reset IRQ. */
+void dcd_aioc_pma_usage_cb(uint16_t used)
+{
+    uint32_t irq=__get_PRIMASK(); __disable_irq();
+    uint32_t peak=settingsRegMap[EXP2_REG_PMA_USAGE]>>16;
+    if (used>peak) peak=used;
+    settingsRegMap[EXP2_REG_PMA_USAGE]=(peak<<16)|used;
+    __set_PRIMASK(irq);
+}
+void dcd_aioc_pma_error_cb(bool allocation)
+{
+    uint32_t irq=__get_PRIMASK(); __disable_irq();
+    settingsRegMap[allocation?EXP2_REG_PMA_ALLOC_FAIL:EXP2_REG_PMA_OVERRUN]++;
+    __set_PRIMASK(irq);
+}
+void dcd_aioc_bus_event_cb(uint8_t event)
+{
+    if (event==0) settingsRegMap[EXP2_REG_USB_BUS_RESET]++;
+    else if (event==1) settingsRegMap[EXP2_REG_USB_SUSPEND]++;
+    else if (event==2) settingsRegMap[EXP2_REG_USB_RESUME]++;
+}
+
 
 // FIXME: Do all three need to be handled, or just the LP one?
 // USB high-priority interrupt (Channel 74): Triggered only by a correct
@@ -33,26 +59,36 @@ void USBWakeUp_RMP_IRQHandler(void)
 // Invoked when device is mounted (configured)
 void tud_mount_cb(void)
 {
-
+    IO_SetUSBEnabled(true);
+    USB_SerialSetEnabled(true);
 }
 
 // Invoked when device is unmounted
 void tud_umount_cb(void)
 {
-
+    IO_SetUSBEnabled(false);
+    USB_AudioStop(false);
+    USB_SerialSetEnabled(false);
+    USB_HIDReset();
 }
 
 // Invoked when usb bus is suspended
 // Within 7ms, device must draw an average of current less than 2.5 mA from bus
 void tud_suspend_cb(bool remote_wakeup_en)
 {
-
+    (void)remote_wakeup_en;
+    IO_SetUSBEnabled(false);
+    USB_AudioStop(true);
+    USB_SerialSetEnabled(false);
+    USB_HIDReset();
 }
 
 // Invoked when usb bus is resumed
 void tud_resume_cb(void)
 {
-
+    IO_SetUSBEnabled(true);
+    USB_SerialSetEnabled(true);
+    USB_AudioResume();
 }
 
 void Timer_Init(void)
@@ -120,7 +156,10 @@ void USB_Init(void)
 
 void USB_Task(void)
 {
-    USB_SerialTask();
     tud_task();
+    USB_AudioTask();
+    USB_SerialTask();
+    USB_HIDTask();
+    IO_Task();
 }
 

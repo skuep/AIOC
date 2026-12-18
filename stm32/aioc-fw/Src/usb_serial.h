@@ -20,6 +20,7 @@
 
 void USB_SerialInit(void);
 void USB_SerialTask(void);
+void USB_SerialSetEnabled(bool enabled);
 
 bool USB_SerialSendLineState(uint8_t lineState);
 

@@ -8,6 +8,8 @@
 #define USB_HID_FEATURE_REPORT_LEN 6
 
 static uint8_t buttonState = 0x00;
+static volatile bool vcosState;
+static bool reportPending;
 static uint8_t gpioState = 0x00;
 static uint8_t currentAddress = 0x0000;
 
@@ -26,45 +28,6 @@ static bool SendReport(void)
     MakeReport(reportBuffer);
 
     return tud_hid_report(0, reportBuffer, sizeof(reportBuffer));
-}
-
-static void ControlPTT(uint8_t gpio)
-{
-    uint8_t pttMask = IO_PTT_MASK_NONE;
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_CM108GPIO1_MASK) {
-        pttMask |= gpio & 0x01 ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_CM108GPIO2_MASK) {
-        pttMask |= gpio & 0x02 ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_CM108GPIO3_MASK) {
-        pttMask |= gpio & 0x04 ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_CM108GPIO4_MASK) {
-        pttMask |= gpio & 0x08 ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_CM108GPIO1_MASK) {
-        pttMask |= gpio & 0x01 ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_CM108GPIO2_MASK) {
-        pttMask |= gpio & 0x02 ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_CM108GPIO3_MASK) {
-        pttMask |= gpio & 0x04 ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_CM108GPIO4_MASK) {
-        pttMask |= gpio & 0x08 ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    IO_PTTControl(pttMask);
 }
 
 // Invoked when received GET_REPORT control request
@@ -86,7 +49,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
 
         case HID_REPORT_TYPE_FEATURE:
             TU_ASSERT(reqlen >= USB_HID_FEATURE_REPORT_LEN, 0);
-            uint32_t data;
+            uint32_t data = 0;
             Settings_RegRead(currentAddress, &data);
 
             buffer[0] = 0x00;
@@ -96,7 +59,7 @@ uint16_t tud_hid_get_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t
             buffer[4] = (uint8_t) (data >> 16);
             buffer[5] = (uint8_t) (data >> 24);
 
-            return reqlen;
+            return USB_HID_FEATURE_REPORT_LEN;
 
         default:
             TU_BREAKPOINT();
@@ -120,7 +83,7 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
             if ((buffer[0] & 0xC0) == 0) {
                 uint8_t gpioChange = gpioState ^ buffer[1];
                 gpioState = buffer[1];
-                ControlPTT(gpioState);
+                IO_SetHID(gpioState);
 
                 /* The CM108 sends an input report via the HID interrupt endpoint to the host,
                  * whenever something changes (e.g. GPIO). Currently, this is only the case, whenever
@@ -132,7 +95,7 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
                  * interrupt pipe.
                  */
                 if (gpioChange) {
-                    SendReport();
+                    reportPending = true;
                 }
             }
             break;
@@ -166,6 +129,7 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
             }
 
             if (ctrlWord & 0x20UL) {
+                IO_Shutdown();
                 /* Reboot */
                 while(1) {
                     /* Let IWDG expire for rebooting */
@@ -181,15 +145,17 @@ void tud_hid_set_report_cb(uint8_t itf, uint8_t report_id, hid_report_type_t rep
 }
 
 
-void USB_HIDInit(void)
-{
+void USB_HIDInit(void) {}
 
-
-}
-
-bool USB_HIDSendButtonState(uint8_t buttonMask)
-{
-    buttonState = buttonMask;
-
-    return SendReport();
+void USB_HIDSetVCOS(bool active) { vcosState = active; }
+void USB_HIDReset(void) { gpioState=0; vcosState=false; buttonState=0; reportPending=true; IO_SetHID(0); }
+void USB_HIDTask(void) {
+    uint32_t input = IO_IN_GPIO->IDR;
+    uint32_t active = (!(input & IO_IN_PIN_1) ? 0x10000UL : 0) |
+                      (!(input & IO_IN_PIN_2) ? 0x20000UL : 0) |
+                      (vcosState ? 0x1000000UL : 0);
+    uint8_t buttons=0;
+    for (unsigned i=0;i<4;i++) if (settingsRegMap[SETTINGS_REG_CM108_IOMUX0+i] & active) buttons |= 1U<<i;
+    if (buttons != buttonState) { buttonState=buttons; reportPending=true; }
+    if (reportPending && tud_hid_ready() && SendReport()) reportPending=false;
 }
