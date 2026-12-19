@@ -809,12 +809,7 @@ void TIM16_IRQHandler(void)
             /* Update debug register */
             settingsRegMap[SETTINGS_REG_INFO_AUDIO0] |= SETTINGS_REG_INFO_AIOC0_VPTTSTATE_MASK;
 
-            /* Assert enabled PTTs */
-            uint8_t pttMask = IO_PTT_MASK_NONE;
-            pttMask |= settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_VPTT_MASK ? IO_PTT_MASK_PTT1 : 0;
-            pttMask |= settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_VPTT_MASK ? IO_PTT_MASK_PTT2 : 0;
-
-            IO_PTTAssert(pttMask);
+            IO_SetVPTT(true);
         }
     } else if (flags & TIM_SR_CC1IF) {
         /* The idle timeout (without any action on the DAC) was reached. Disable timer and deassert PTT */
@@ -823,12 +818,7 @@ void TIM16_IRQHandler(void)
         /* Update debug register */
         settingsRegMap[SETTINGS_REG_INFO_AUDIO0] &= ~SETTINGS_REG_INFO_AIOC0_VPTTSTATE_MASK;
 
-        /* Deassert enabled PTTs */
-        uint8_t pttMask = IO_PTT_MASK_NONE;
-        pttMask |= settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_VPTT_MASK ? IO_PTT_MASK_PTT1 : 0;
-        pttMask |= settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_VPTT_MASK ? IO_PTT_MASK_PTT2 : 0;
-
-        IO_PTTDeassert(pttMask);
+        IO_SetVPTT(false);
     }
 
     TIM16->SR = ~flags;

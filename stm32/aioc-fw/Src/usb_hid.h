@@ -10,6 +10,8 @@
 #define USB_HID_BUTTON_RECMUTE  0x08
 
 void USB_HIDInit(void);
-bool USB_HIDSendButtonState(uint8_t inputsMask);
+void USB_HIDSetVCOS(bool active);
+void USB_HIDTask(void);
+void USB_HIDReset(void);
 
 #endif /* USB_HID_H_ */

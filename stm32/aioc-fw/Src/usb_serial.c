@@ -30,6 +30,7 @@ void USB_SERIAL_UART_IRQ(void)
             if (ISR & USART_ISR_TC) {
                 /* If TC is also set, all transmissions have completed, thus disable the transmitter. */
                 USB_SERIAL_UART->CR1 &= (uint32_t) ~(USART_CR1_TE | USART_CR1_TCIE);
+                IO_SetUART(false);
             }
         }
         __enable_irq();
@@ -89,13 +90,7 @@ void tud_cdc_rx_cb(uint8_t itf)
 {
     TU_ASSERT(itf == 0, /**/);
 
-    uint8_t pttStatus = IO_PTTStatus();
-    uint8_t pttTxForceMask = (settingsRegMap[SETTINGS_REG_SERIAL_CTRL] & SETTINGS_REG_SERIAL_CTRL_TXFRCPTT_MASK) >> SETTINGS_REG_SERIAL_CTRL_TXFRCPTT_OFFS;
-
-    if (pttStatus & pttTxForceMask) {
-        /* Make sure the selected PTTs are disabled, since they might share a signal with the UART lines */
-        IO_PTTControl(pttStatus & ~pttTxForceMask);
-    }
+    IO_SetUART(true);
 
     /* This enables the transmitter and the TX-empty interrupt, which handles writing UART data */
     __disable_irq();
@@ -172,45 +167,10 @@ void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const* p_line_coding)
 // Invoked when cdc when line state changed e.g connected/disconnected
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
 {
-    TU_ASSERT(itf == 0, /**/);
-
-    uint8_t pttMask = IO_PTT_MASK_NONE;
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALDTR_MASK) {
-        pttMask |= dtr ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALRTS_MASK) {
-        pttMask |= rts ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALDTRNRTS_MASK) {
-        pttMask |= (dtr && !rts) ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] & SETTINGS_REG_AIOC_IOMUX0_OUT1SRC_SERIALNDTRRTS_MASK) {
-        pttMask |= (!dtr && rts) ? IO_PTT_MASK_PTT1 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALDTR_MASK) {
-        pttMask |= dtr ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALRTS_MASK) {
-        pttMask |= rts ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALDTRNRTS_MASK) {
-        pttMask |= (dtr && !rts) ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] & SETTINGS_REG_AIOC_IOMUX1_OUT2SRC_SERIALNDTRRTS_MASK) {
-        pttMask |= (!dtr && rts) ? IO_PTT_MASK_PTT2 : 0;
-    }
-
-    if (! (USB_SERIAL_UART->CR1 & USART_CR1_TE) ) {
-        /* Enable PTT only when UART transmitter is not currently transmitting */
-        IO_PTTControl(pttMask);
+    if (!itf) {
+        settingsRegMap[EXP2_REG_CDC_RAW]=(dtr?1U:0U)|(rts?2U:0U);
+        settingsRegMap[EXP2_REG_CDC_EVENTS]++;
+        IO_SetSerial(dtr,rts);
     }
 }
 
