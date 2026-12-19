@@ -77,8 +77,12 @@ static void SystemClock_Config(void)
     HAL_RCC_MCOConfig(RCC_MCO1, RCC_MCO1SOURCE_PLLCLK_DIV2, RCC_MCODIV_1);
 }
 
+static uint32_t bootResetFlags;
+extern uint32_t _ebss, _estack;
+static uint32_t *stackPaintEnd;
 static void SystemReset(void) {
     uint32_t resetFlags = RCC->CSR;
+    bootResetFlags = resetFlags;
 
     /* Clear reset flags */
     RCC->CSR |= RCC_CSR_RMVF;
@@ -183,6 +187,7 @@ int main(void)
     DWT->CYCCNT=0; DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
     Settings_Init();
+    settingsRegMap[EXP2_REG_RESET_FLAGS]=bootResetFlags;
 
     LED_Init();
     LED_MODE(0, LED_MODE_SLOWPULSE2X);
@@ -205,7 +210,18 @@ int main(void)
     };
     HAL_IWDG_Init(&IWDGHandle);
 
+    /* Paint only unused memory below the currently active stack, leaving
+       a 256-byte margin. Startup/interrupt high-water before painting is unknown. */
+    uint32_t irq=__get_PRIMASK(); __disable_irq();
+    uintptr_t sp=__get_MSP();
+    stackPaintEnd=(uint32_t *)((sp-256U)&~3U);
+    for (uint32_t *q=&_ebss; q<stackPaintEnd; ++q) *q=0xA5A5A5A5UL;
+    __set_PRIMASK(irq);
+    settingsRegMap[EXP2_REG_STACK_CAPACITY]=(uint32_t)((uintptr_t)&_estack-(uintptr_t)&_ebss);
+    uint32_t previousCycle=DWT->CYCCNT;
     while (1) {
+        uint32_t cycle=DWT->CYCCNT, gap=cycle-previousCycle; previousCycle=cycle;
+        if (gap>settingsRegMap[EXP2_REG_MAIN_GAP]) settingsRegMap[EXP2_REG_MAIN_GAP]=gap;
         USB_Task();
 
         static uint32_t lastTick = 0;
@@ -213,6 +229,13 @@ int main(void)
 
         if ((nowTick - lastTick) >= 1000) {
             lastTick = nowTick;
+            USB_AudioDiagnosticsTick();
+            settingsRegMap[EXP2_REG_UPTIME]++;
+            uint32_t *q=&_ebss;
+            while (q<stackPaintEnd && *q==0xA5A5A5A5UL) ++q;
+            uint32_t used=(uint32_t)((uintptr_t)&_estack-(uintptr_t)q);
+            if (used>settingsRegMap[EXP2_REG_STACK_HIGHWATER])
+                settingsRegMap[EXP2_REG_STACK_HIGHWATER]=used;
 
             /* 1 second timebase */
             FoxHunt_Tick();
