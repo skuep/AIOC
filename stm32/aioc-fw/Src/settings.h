@@ -9,8 +9,68 @@
 
 #define SETTINGS_REGMAP_SIZE     256
 #define SETTINGS_REGMAP_READONLYADDR 0xC0
+/* Exp2 alpha3 extensions. 0 ms / 0 s / mix are backwards compatible. */
+#define EXP2_REG_PREKEY_MS 0x86
+#define EXP2_REG_TX_LIMIT_S 0x88
+#define EXP2_REG_TX_MIX 0x7A
+#define EXP2_REG_VERSION 0xE0
+#define EXP2_REG_TX_UNDERRUN 0xE1
+#define EXP2_REG_RX_DROP 0xE2
+#define EXP2_REG_TX_FIFO_FULL 0xE3
+#define EXP2_REG_DELAY_SAMPLES 0xE4
+#define EXP2_REG_PTT_SOURCES 0xE5
+#define EXP2_REG_VPTT_COUNT 0xE6
+#define EXP2_REG_RESET_FLAGS 0xE7
+#define EXP2_REG_STACK_HIGHWATER 0xE8
+#define EXP2_REG_UART_DROP 0xE9
+#define EXP2_REG_TX_ABORT 0xEA
+#define EXP2_REG_TX_OVERFLOW 0xEB
+#define EXP2_REG_TX_OPEN 0xEC
+#define EXP2_REG_TX_CLOSE 0xED
+#define EXP2_REG_DRAIN_DONE 0xEE
+#define EXP2_REG_RATE_SAME 0xEF
+#define EXP2_REG_RATE_CHANGE 0xF0
+#define EXP2_REG_CDC_RAW 0xF1
+#define EXP2_REG_CDC_EVENTS 0xF2
+#define EXP2_REG_FIFO_MIN 0xF3
+#define EXP2_REG_FIFO_MAX 0xF4
+#define EXP2_REG_FIFO_AVG 0xF5
+#define EXP2_REG_FIFO_POST 0xF6
+#define EXP2_REG_ADC_PEAK 0xF7
+#define EXP2_REG_DAC_PEAK 0xF8
+#define EXP2_REG_ISR_LOAD 0xF9
+#define EXP2_REG_MAIN_GAP 0xFA
+#define EXP2_REG_FIFO_TARGET 0xFB
+#define EXP2_REG_STACK_CAPACITY 0xFC
+#define EXP2_REG_UPTIME 0xFD
+#define EXP2_REG_UNDERRUN_EVENTS 0xFE
+#define EXP2_REG_RX_PACKET_FRAMES 0xC1
+#define EXP2_REG_RX_PACKETS 0xC2
+#define EXP2_REG_FB_UPDATES 0xC3
+#define EXP2_REG_FB_LAST 0xC4
+#define EXP2_REG_PACKET_GAP 0xC5
+#define EXP2_REG_TX_TERMINAL_GAP 0xC6
+#define EXP2_REG_RX_TERMINAL_DROP 0xC7
+#define EXP2_REG_FIFO_CAPACITY 0xC8
+#define EXP2_REG_RESELECT 0xC9
+#define EXP2_REG_DRAIN_INTERRUPTED 0xCA
+#define EXP2_REG_TX_RECOVERED_GAP 0xCB
+#define EXP2_REG_RX_RECOVERED_DROP 0xCC
+#define EXP2_REG_RX_CLOSE_QUEUED 0xCD
+#define EXP2_REG_CDC_SETUP_RAW 0xCE
+#define EXP2_REG_CDC_SETUP_EVENTS 0xCF
+/* Previously unimplemented read-only legacy debug slots + last free slot.
+ * Existing populated legacy registers and writable config are unchanged. */
+#define EXP2_REG_PMA_OVERRUN 0xD1 /* ISTR observations at USB IRQ entry */
+#define EXP2_REG_USB_BUS_RESET 0xD4
+#define EXP2_REG_USB_SUSPEND 0xD5
+#define EXP2_REG_USB_RESUME 0xD6
+#define EXP2_REG_PMA_ALLOC_FAIL 0xD7 /* unavailable with stock TinyUSB */
+#define EXP2_REG_PMA_USAGE 0xFF /* unavailable: use compile-time PMA budget */
+#define EXP2_VERSION 0x01040209UL
+#define EXP2_MAX_PREKEY_MS 200U
 
-extern uint32_t settingsRegMap[SETTINGS_REGMAP_SIZE];
+extern volatile uint32_t settingsRegMap[SETTINGS_REGMAP_SIZE];
 
 /* Magic number register. Mainly used to see if flash data is valid */
 #define SETTINGS_REG_MAGIC                                  0x00

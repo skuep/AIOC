@@ -2,6 +2,7 @@
 #define USB_AUDIO_H_
 
 #include <stdint.h>
+#include <stdbool.h>
 
 typedef enum {
     USB_AUDIO_RXGAIN_1X,
@@ -29,6 +30,10 @@ typedef struct {
 } usb_audio_fbstats_t;
 
 void USB_AudioInit(void);
+void USB_AudioStop(bool resumable);
+void USB_AudioResume(void);
+void USB_AudioTask(void);
+void USB_AudioDiagnosticsTick(void);
 void USB_AudioGetSpeakerFeedbackStats(usb_audio_fbstats_t * status);
 void USB_AudioGetSpeakerBufferStats(usb_audio_bufstats_t * status);
 
