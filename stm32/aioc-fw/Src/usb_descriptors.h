@@ -55,6 +55,9 @@ enum USB_STRING_IDX {
 #define EPNUM_AUDIO_OUT     0x02
 #define EPNUM_AUDIO_FB      0x82
 #define EPNUM_HID_IN        0x83
+/* Only the 4-byte input report uses interrupt IN. Feature/output reports
+ * are transferred over EP0, using the separate 8-byte control buffer. */
+#define AIOC_HID_INT_EP_SIZE 4U
 #define EPNUM_HID_OUT       0x03
 #define EPNUM_CDC_0_OUT     0x04
 #define EPNUM_CDC_0_IN      0x84
@@ -73,12 +76,18 @@ enum USB_STRING_IDX {
 
 #define AUDIO_NUM_INTERFACES        0x03
 #define AUDIO_NUM_INCHANNELS        0x01
-#define AUDIO_NUM_OUTCHANNELS       0x01
+#define AUDIO_NUM_OUTCHANNELS       0x02
+#define AIOC_STEREO_CHANNEL_CONFIG   0x00000003u /* Front left/right */
+/* UAC2 feature unit: 3 x 32-bit controls (master, left, right), iFeature. */
+#define AIOC_SPK_FUNIT_LEN           18
+#define AIOC_SPK_FUNIT_DESCRIPTOR \
+    AIOC_SPK_FUNIT_LEN, 0x24, 0x06, AUDIO_CTRL_ID_SPK_FUNIT, AUDIO_CTRL_ID_SPK_INPUT_STREAM, \
+    0x0f, 0, 0, 0, 0x0f, 0, 0, 0, 0x0f, 0, 0, 0, STR_IDX_AUDIOOUTVOL
 
 #define AIOC_AUDIO_CTRL_TOTAL_LEN ( \
     TUD_AUDIO_DESC_CLK_SRC_LEN + \
     TUD_AUDIO_DESC_INPUT_TERM_LEN + \
-    TUD_AUDIO_DESC_FEATURE_UNIT_ONE_CHANNEL_LEN + \
+    AIOC_SPK_FUNIT_LEN + \
     TUD_AUDIO_DESC_OUTPUT_TERM_LEN + \
     TUD_AUDIO_DESC_CLK_SRC_LEN + \
     TUD_AUDIO_DESC_INPUT_TERM_LEN + \
@@ -117,8 +126,8 @@ enum USB_STRING_IDX {
     /* Clock Source Descriptor(4.7.2.1) */ \
     TUD_AUDIO_DESC_CLK_SRC(AUDIO_CTRL_ID_SPK_CLOCK, AUDIO_CLOCK_SOURCE_ATT_INT_PRO_CLK, (AUDIO_CTRL_RW << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS), /*_assocTerm*/ AUDIO_CTRL_ID_SPK_INPUT_STREAM, /*_stridx*/ 0x00), \
     /* Speaker Terminals */ \
-    TUD_AUDIO_DESC_INPUT_TERM(/*_termid*/ AUDIO_CTRL_ID_SPK_INPUT_STREAM, /*_termtype*/ AUDIO_TERM_TYPE_USB_STREAMING, /*_assocTerm*/ AUDIO_CTRL_ID_MIC_OUTPUT_STREAM, /*_clkid*/ AUDIO_CTRL_ID_SPK_CLOCK, /*_nchannelslogical*/ AUDIO_NUM_OUTCHANNELS, /*_channelcfg*/ AUDIO_CHANNEL_CONFIG_NON_PREDEFINED, /*_idxchannelnames*/ STR_IDX_AUDIOOUTCHAN, /*_ctrl*/ AUDIO_CTRL_R << AUDIO_IN_TERM_CTRL_CONNECTOR_POS, /*_stridx*/ STR_IDX_AUDIOOUT), \
-    TUD_AUDIO_DESC_FEATURE_UNIT_ONE_CHANNEL(/*_unitid*/ AUDIO_CTRL_ID_SPK_FUNIT, /*_srcid*/ AUDIO_CTRL_ID_SPK_INPUT_STREAM, /*_ctrlch0master*/ AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS, /*_ctrlch1*/ AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_MUTE_POS | AUDIO_CTRL_RW << AUDIO_FEATURE_UNIT_CTRL_VOLUME_POS, /*_stridx*/ STR_IDX_AUDIOOUTVOL),\
+    TUD_AUDIO_DESC_INPUT_TERM(/*_termid*/ AUDIO_CTRL_ID_SPK_INPUT_STREAM, /*_termtype*/ AUDIO_TERM_TYPE_USB_STREAMING, /*_assocTerm*/ AUDIO_CTRL_ID_MIC_OUTPUT_STREAM, /*_clkid*/ AUDIO_CTRL_ID_SPK_CLOCK, /*_nchannelslogical*/ AUDIO_NUM_OUTCHANNELS, /*_channelcfg*/ AIOC_STEREO_CHANNEL_CONFIG, /*_idxchannelnames*/ 0x00, /*_ctrl*/ AUDIO_CTRL_R << AUDIO_IN_TERM_CTRL_CONNECTOR_POS, /*_stridx*/ STR_IDX_AUDIOOUT), \
+    AIOC_SPK_FUNIT_DESCRIPTOR, \
     TUD_AUDIO_DESC_OUTPUT_TERM(AUDIO_CTRL_ID_SPK_OUTPUT, AUDIO_TERM_TYPE_OUT_GENERIC_SPEAKER, AUDIO_CTRL_ID_SPK_INPUT_STREAM, AUDIO_CTRL_ID_SPK_FUNIT, AUDIO_CTRL_ID_SPK_CLOCK, /*_ctrl*/ 0x0000, /*_stridx*/ STR_IDX_AUDIOOUT), \
     /* Clock Source Descriptor(4.7.2.1) */ \
     TUD_AUDIO_DESC_CLK_SRC(AUDIO_CTRL_ID_MIC_CLOCK, AUDIO_CLOCK_SOURCE_ATT_INT_PRO_CLK, (AUDIO_CTRL_RW << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS), /*_assocTerm*/ AUDIO_CTRL_ID_MIC_INPUT, /*_stridx*/ 0x00), \
@@ -132,7 +141,7 @@ enum USB_STRING_IDX {
     /* Interface 1, Alternate 1 - alternate interface for data streaming */ \
     TUD_AUDIO_DESC_STD_AS_INT(/*_itfnum*/ (uint8_t)((_itfnum) + 1), /*_altset*/ 0x01, /*_nEPs*/ 0x02, /*_stridx*/ 0x00), \
     /* Class-Specific AS Interface Descriptor(4.9.2) */ \
-    TUD_AUDIO_DESC_CS_AS_INT(AUDIO_CTRL_ID_SPK_INPUT_STREAM, AUDIO_CTRL_NONE, AUDIO_FORMAT_TYPE_I, AUDIO_DATA_FORMAT_TYPE_I_PCM, AUDIO_NUM_OUTCHANNELS, AUDIO_CHANNEL_CONFIG_NON_PREDEFINED, /*_stridx*/ 0x00), \
+    TUD_AUDIO_DESC_CS_AS_INT(AUDIO_CTRL_ID_SPK_INPUT_STREAM, AUDIO_CTRL_NONE, AUDIO_FORMAT_TYPE_I, AUDIO_DATA_FORMAT_TYPE_I_PCM, AUDIO_NUM_OUTCHANNELS, AIOC_STEREO_CHANNEL_CONFIG, /*_stridx*/ 0x00), \
     /* Type I Format Type Descriptor(2.3.1.6 - Audio Formats) */ \
     TUD_AUDIO_DESC_TYPE_I_FORMAT(_nBytesPerSample, _nBitsUsedPerSample), \
     /* Standard AS Isochronous Audio Data Endpoint Descriptor(4.10.1.1) */ \

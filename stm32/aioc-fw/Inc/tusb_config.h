@@ -125,14 +125,15 @@
 #define CFG_TUD_AUDIO_FUNC_1_CTRL_BUF_SZ                              64
 #define CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE                       2
 #define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX                            1
-#define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX                            1
+#define CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX                            2 /* USB OUT: stereo */
 #define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX                            CFG_TUD_AUDIO_EP_SZ_OUT + CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX
-#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ                         1024 /* FIFO not being power of 2 seem to result in all kinds of BusFaults? */
+#define CFG_TUD_AUDIO_FUNC_1_EP_OUT_SW_BUF_SZ                         512 /* USB staging; AIOC owns the 2048-byte playback ring */
 #define CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX                             CFG_TUD_AUDIO_EP_SZ_IN + CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX
-#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ                          1024
+#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ                          128 /* one full USB capture packet */
+#define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL                              0 /* AIOC capture ring controls packet size */
 
 #define CFG_TUD_AUDIO_EP_SZ_IN                                        (48) * CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_TX      // 48 Samples (48 kHz) x 2 Bytes/Sample x 1 Channel
-#define CFG_TUD_AUDIO_EP_SZ_OUT                                       (48) * CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX      // 48 Samples (48 kHz) x 2 Bytes/Sample x 1 Channel
+#define CFG_TUD_AUDIO_EP_SZ_OUT                                       (48) * CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE * CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX      // 48 audio frames x 2 Bytes/Sample x 2 Channels
 
 /* Include this here for pulling length of custom descriptors into tinyusb stack */
 #include "usb_descriptors.h"

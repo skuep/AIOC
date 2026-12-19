@@ -74,6 +74,7 @@ void tud_umount_cb(void)
 {
     USB_SerialResetTransfer();
     IO_SetUSBEnabled(false);
+    USB_AudioStop(false);
     USB_SerialSetEnabled(false);
     USB_HIDReset();
 }
@@ -84,6 +85,7 @@ void tud_suspend_cb(bool remote_wakeup_en)
 {
     (void)remote_wakeup_en;
     IO_SetUSBEnabled(false);
+    USB_AudioStop(true);
     USB_SerialSetEnabled(false);
     USB_HIDReset();
 }
@@ -93,6 +95,7 @@ void tud_resume_cb(void)
 {
     IO_SetUSBEnabled(true);
     USB_SerialSetEnabled(true);
+    USB_AudioResume();
 }
 
 void Timer_Init(void)
@@ -161,6 +164,7 @@ void USB_Init(void)
 void USB_Task(void)
 {
     tud_task();
+    USB_AudioTask();
     USB_SerialTask();
     USB_HIDTask();
     IO_Task();

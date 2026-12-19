@@ -57,7 +57,7 @@ tusb_desc_device_t desc_device = {
     .bMaxPacketSize0    = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor           = USB_VID,
     .idProduct          = USB_PID,
-    .bcdDevice          = 0x0100,
+    .bcdDevice          = 0x0102, /* Experimental USB descriptor revision; not firmware semver */
     .iManufacturer      = STR_IDX_MANUFACTURER,
     .iProduct           = STR_IDX_PRODUCT,
     .iSerialNumber      = STR_IDX_SERIAL,
@@ -172,7 +172,7 @@ uint8_t const * tud_hid_descriptor_report_cb(uint8_t itf)
         /* _boot_protocol */HID_ITF_PROTOCOL_NONE,                              \
         /*_report_desc_len*/sizeof(desc_hid_report),                            \
         /* _epin */         EPNUM_HID_IN,                                       \
-        /* _epsize */       CFG_TUD_HID_EP_BUFSIZE,                             \
+        /* _epsize */       AIOC_HID_INT_EP_SIZE,                             \
         /* _ep_interval */  0x20                                                \
     ),                                                                          \
     AIOC_CDC_DESCRIPTOR(                                                        \
@@ -194,6 +194,18 @@ uint8_t const * tud_hid_descriptor_report_cb(uint8_t itf)
         /* _xfer_size */    2048 /* max size for stm32 dfu bootloader */        \
     )
 
+/* Stock TinyUSB 0.17 FSDEV aligns all allocations by the RX PMA rules.
+ * Keep the full eight BTABLE entries; EP0 addresses are assigned at reset. */
+#define AIOC_PMA_ALIGN(n) ((n)>62U ? (((n)+31U)&~31U) : (((n)+1U)&~1U))
+enum { AIOC_PMA_BUDGET=8U*8U+2U*AIOC_PMA_ALIGN(CFG_TUD_ENDPOINT0_SIZE)
+    +AIOC_PMA_ALIGN(CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_MAX)
+    +AIOC_PMA_ALIGN(CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX)+4U
+    +AIOC_PMA_ALIGN(AIOC_HID_INT_EP_SIZE)
+    +2U*AIOC_PMA_ALIGN(CFG_TUD_CDC_EP_BUFSIZE)+8U };
+_Static_assert(AIOC_PMA_BUDGET<=512U,"AIOC FSDEV PMA budget exceeds hardware limit");
+_Static_assert(CFG_TUD_CDC_EP_BUFSIZE==32,"32-byte CDC endpoints");
+_Static_assert(CFG_TUD_HID_EP_BUFSIZE>=6,"HID feature report storage must remain at least 6 bytes");
+
 uint8_t const desc_fs_configuration_quirk[] = {
     /* quirk is required for Windows, Linux doesn't care.
      * (see https://github.com/hathach/tinyusb/pull/2328/commits/6a67bac47c0f83eebd63ca99654ed26e51b21145) */
@@ -204,6 +216,9 @@ uint8_t const desc_fs_configuration[] = {
     /* no quirk is required for MacOS, Linux doesn't care */
     CONFIG_DESC(/* quirk */0)
 };
+
+_Static_assert(sizeof(desc_fs_configuration) == CONFIG_TOTAL_LEN, "USB configuration length mismatch");
+_Static_assert(sizeof(desc_fs_configuration_quirk) == CONFIG_TOTAL_LEN, "USB quirk configuration length mismatch");
 
 // Invoked when received GET CONFIGURATION DESCRIPTOR
 // Application return pointer to descriptor

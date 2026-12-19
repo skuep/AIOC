@@ -6,7 +6,7 @@
 
 #define USB_HID_INOUT_REPORT_LEN  4
 #define USB_HID_FEATURE_REPORT_LEN 6
-_Static_assert(CFG_TUD_HID_EP_BUFSIZE >= USB_HID_INOUT_REPORT_LEN,"HID input report fits interrupt endpoint");
+_Static_assert(AIOC_HID_INT_EP_SIZE >= USB_HID_INOUT_REPORT_LEN,"HID input report fits interrupt endpoint");
 _Static_assert(CFG_TUD_HID_EP_BUFSIZE >= USB_HID_FEATURE_REPORT_LEN,"HID feature report fits control buffer");
 
 static uint8_t buttonState = 0x00;
