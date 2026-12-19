@@ -6,19 +6,36 @@
  * This is inconvenient, but settings might not be portable across versions. */
 uint32_t settingsRegMapROM[SETTINGS_REGMAP_SIZE] __attribute__ ((section (".eeprom"))) = {[0 ... (SETTINGS_REGMAP_SIZE-1)] = 0xFFFFFFFFUL};
 
-uint32_t settingsRegMap[SETTINGS_REGMAP_SIZE] = {[0 ... (SETTINGS_REGMAP_SIZE-1)] = 0};
+volatile uint32_t settingsRegMap[SETTINGS_REGMAP_SIZE] = {[0 ... (SETTINGS_REGMAP_SIZE-1)] = 0};
 
 void Settings_Init()
 {
     Settings_Recall();
+    for (unsigned i = 0xE0; i <= 0xFE; i++) settingsRegMap[i] = 0;
+    for (unsigned i = 0xC1; i <= 0xCF; i++) settingsRegMap[i] = 0;
+    settingsRegMap[EXP2_REG_PMA_OVERRUN]=0;
+    settingsRegMap[EXP2_REG_USB_BUS_RESET]=0;
+    settingsRegMap[EXP2_REG_USB_SUSPEND]=0;
+    settingsRegMap[EXP2_REG_USB_RESUME]=0;
+    settingsRegMap[EXP2_REG_PMA_ALLOC_FAIL]=0;
+    settingsRegMap[EXP2_REG_PMA_USAGE]=0;
+    settingsRegMap[EXP2_REG_VERSION] = EXP2_VERSION;
 }
 
 uint8_t Settings_RegWrite(uint8_t address, uint32_t data)
 {
     if (address < SETTINGS_REGMAP_READONLYADDR) {
-        __disable_irq();
+        uint32_t irq = __get_PRIMASK(); __disable_irq();
+        if (address == EXP2_REG_PREKEY_MS && data > EXP2_MAX_PREKEY_MS) data = EXP2_MAX_PREKEY_MS;
+        if (address == EXP2_REG_TX_LIMIT_S && data > 3600) data = 3600;
+        if (address == EXP2_REG_TX_MIX && data > 2) data = 0;
+        if (address == SETTINGS_REG_VPTT_LVLCTRL || address == SETTINGS_REG_VCOS_LVLCTRL) data &= 0xffff;
+        if (address == SETTINGS_REG_VPTT_TIMCTRL || address == SETTINGS_REG_VCOS_TIMCTRL) {
+            if (data < 1) data = 1;
+            if (data > 65535) data = 65535;
+        }
         settingsRegMap[address] = data;
-        __enable_irq();
+        __set_PRIMASK(irq);
 
         return 1;
     }
@@ -29,9 +46,9 @@ uint8_t Settings_RegWrite(uint8_t address, uint32_t data)
 uint8_t Settings_RegRead(uint8_t address, uint32_t * data)
 {
     if (address < SETTINGS_REGMAP_SIZE) {
-        __disable_irq();
+        uint32_t irq = __get_PRIMASK(); __disable_irq();
         *data = settingsRegMap[address];
-        __enable_irq();
+        __set_PRIMASK(irq);
 
         return 1;
     }
@@ -56,17 +73,19 @@ void Settings_Store(void)
 
     if (HAL_FLASHEx_Erase(&eraseInitStruct, &pageError) != HAL_OK) {
         uint32_t flashError = HAL_FLASH_GetError();
+        HAL_FLASH_Lock();
         return;
     }
 
     extern uint32_t * _eeprom;
     uint32_t wordAddress = (uint32_t) &_eeprom;
     uint32_t wordCount = SETTINGS_REGMAP_SIZE;
-    uint32_t * wordPtr = settingsRegMap;
+    volatile uint32_t * wordPtr = settingsRegMap;
 
     while (wordCount--) {
         if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, wordAddress, *wordPtr) != HAL_OK) {
             uint32_t flashError = HAL_FLASH_GetError();
+            HAL_FLASH_Lock();
             return;
         }
 
@@ -83,8 +102,8 @@ void Settings_Recall(void)
     extern uint32_t * _eeprom;
 
     uint32_t wordAddress = (uint32_t) &_eeprom;
-    uint32_t wordCount = SETTINGS_REGMAP_SIZE;
-    uint32_t * wordPtr = settingsRegMap;
+    uint32_t wordCount = SETTINGS_REGMAP_READONLYADDR;
+    volatile uint32_t * wordPtr = settingsRegMap;
 
     uint32_t magic = (*(__IO uint32_t *) wordAddress);
 
@@ -105,6 +124,10 @@ void Settings_Default(void)
     settingsRegMap[SETTINGS_REG_MAGIC] = SETTINGS_REG_MAGIC_DEFAULT;
     settingsRegMap[SETTINGS_REG_USBID] = SETTINGS_REG_USBID_DEFAULT;
 
+    settingsRegMap[EXP2_REG_PREKEY_MS] = 0;
+    settingsRegMap[EXP2_REG_TX_LIMIT_S] = 0;
+    settingsRegMap[EXP2_REG_TX_MIX] = 0;
+    settingsRegMap[EXP2_REG_VERSION] = EXP2_VERSION;
     /* AIOC registers */
     settingsRegMap[SETTINGS_REG_AIOC_IOMUX0] = SETTINGS_REG_AIOC_IOMUX0_DEFAULT;
     settingsRegMap[SETTINGS_REG_AIOC_IOMUX1] = SETTINGS_REG_AIOC_IOMUX1_DEFAULT;
@@ -146,13 +169,13 @@ void Settings_Default(void)
 
     /* Audio Debug registers */
     settingsRegMap[SETTINGS_REG_INFO_AUDIO0] = SETTINGS_REG_INFO_AUDIO0_DEFAULT;
-    settingsRegMap[SETTINGS_REG_INFO_AUDIO1] = SETTINGS_REG_INFO_AUDIO1_DEFAULT;
+    /* D1: Alpha7 lifetime USB diagnostic; reset only in Settings_Init(). */
     settingsRegMap[SETTINGS_REG_INFO_AUDIO2] = SETTINGS_REG_INFO_AUDIO2_DEFAULT;
     settingsRegMap[SETTINGS_REG_INFO_AUDIO3] = SETTINGS_REG_INFO_AUDIO3_DEFAULT;
-    settingsRegMap[SETTINGS_REG_INFO_AUDIO4] = SETTINGS_REG_INFO_AUDIO4_DEFAULT;
-    settingsRegMap[SETTINGS_REG_INFO_AUDIO5] = SETTINGS_REG_INFO_AUDIO5_DEFAULT;
-    settingsRegMap[SETTINGS_REG_INFO_AUDIO6] = SETTINGS_REG_INFO_AUDIO6_DEFAULT;
-    settingsRegMap[SETTINGS_REG_INFO_AUDIO7] = SETTINGS_REG_INFO_AUDIO7_DEFAULT;
+    /* D4: Alpha7 lifetime USB diagnostic; reset only in Settings_Init(). */
+    /* D5: Alpha7 lifetime USB diagnostic; reset only in Settings_Init(). */
+    /* D6: Alpha7 lifetime USB diagnostic; reset only in Settings_Init(). */
+    /* D7: Alpha7 lifetime USB diagnostic; reset only in Settings_Init(). */
     settingsRegMap[SETTINGS_REG_INFO_AUDIO8] = SETTINGS_REG_INFO_AUDIO9_DEFAULT;
     settingsRegMap[SETTINGS_REG_INFO_AUDIO9] = SETTINGS_REG_INFO_AUDIO10_DEFAULT;
     settingsRegMap[SETTINGS_REG_INFO_AUDIO10] = SETTINGS_REG_INFO_AUDIO11_DEFAULT;
