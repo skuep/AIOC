@@ -64,13 +64,17 @@ void USBWakeUp_RMP_IRQHandler(void)
 // Invoked when device is mounted (configured)
 void tud_mount_cb(void)
 {
+    USB_SerialResetTransfer();
     IO_SetUSBEnabled(true);
+    USB_SerialSetEnabled(true);
 }
 
 // Invoked when device is unmounted
 void tud_umount_cb(void)
 {
+    USB_SerialResetTransfer();
     IO_SetUSBEnabled(false);
+    USB_SerialSetEnabled(false);
     USB_HIDReset();
 }
 
@@ -80,6 +84,7 @@ void tud_suspend_cb(bool remote_wakeup_en)
 {
     (void)remote_wakeup_en;
     IO_SetUSBEnabled(false);
+    USB_SerialSetEnabled(false);
     USB_HIDReset();
 }
 
@@ -87,6 +92,7 @@ void tud_suspend_cb(bool remote_wakeup_en)
 void tud_resume_cb(void)
 {
     IO_SetUSBEnabled(true);
+    USB_SerialSetEnabled(true);
 }
 
 void Timer_Init(void)

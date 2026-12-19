@@ -102,10 +102,10 @@
 
 // CDC FIFO size of TX and RX
 #define CFG_TUD_CDC_RX_BUFSIZE   512
-#define CFG_TUD_CDC_TX_BUFSIZE   512
+#define CFG_TUD_CDC_TX_BUFSIZE   64 /* application RX ring retains the former queue capacity */
 
 // CDC Endpoint transfer buffer size, more is faster
-#define CFG_TUD_CDC_EP_BUFSIZE   64
+#define CFG_TUD_CDC_EP_BUFSIZE   32 /* Stock FSDEV: 512 B PMA with 4-byte HID interrupt endpoint */
 
 // HID buffer size
 #define CFG_TUD_HID_EP_BUFSIZE   8

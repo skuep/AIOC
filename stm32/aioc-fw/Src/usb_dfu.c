@@ -9,6 +9,7 @@
 void tud_dfu_runtime_reboot_to_dfu_cb(void)
 {
     IO_Shutdown();
+    USB_SerialSetEnabled(false);
     /* Use the watchdog timer for a timed reset. This assures
      * the host can close the open pipe before the device reboots. */
     __HAL_RCC_WWDG_CLK_ENABLE();
